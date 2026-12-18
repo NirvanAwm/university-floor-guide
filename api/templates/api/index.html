@@ -1,0 +1,16 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>سیستم راهنمای طبقات – دانشگاه آزاد اسلامی</title>
+<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{% static 'api/css/floor-guide.css' %}">
+</head>
+<body>
+<header><button class="bk" id="bk" hidden>›</button><div class="t"><h1 id="ht">دانشگاه آزاد اسلامی · دانشکده مهندسی</h1><p id="hs">سیستم راهنمای طبقات</p></div><button class="bk" id="th" aria-label="تغییر تم"></button></header>
+<main id="app"></main>
+<script src="{% static 'api/js/floor-guide.js' %}"></script>
+</body>
+</html>
