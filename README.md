@@ -1,4 +1,4 @@
-# سامانه راهنمای طبقات دانشگاه
+﻿# سامانه راهنمای طبقات دانشگاه
 
 یک سامانه تحت وب برای مشاهده کلاس‌ها، برنامه هفتگی و وضعیت برگزاری جلسات دانشگاه. این پروژه با Django و Django REST Framework توسعه داده شده و دارای سیستم احراز هویت مبتنی بر JWT و پنل اختصاصی استادان است.
 
@@ -83,7 +83,7 @@ pip install -r requirements.txt
 در PowerShell ویندوز:
 
 ```powershell
-$env:DJANGO_SECRET_KEY = python -c "import secrets; print(secrets.token_urlsafe(50))"
+$env:DJANGO_SECRET_KEY = (python -c "import secrets; print(secrets.token_urlsafe(50))")
 $env:DJANGO_DB_PATH = "$PWD\db-demo.sqlite3"
 ```
 

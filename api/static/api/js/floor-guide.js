@@ -1,4 +1,4 @@
-
+﻿
 const API_BASE = '/api';
 const FLOOR = Number(new URLSearchParams(location.search).get('floor')) || 1;
 
@@ -628,7 +628,7 @@ async function professorPage() {
   ` + (
     slots.length
       ? slots.map(s => slotCard(s, true, true)).join('')
-      : '<p class="sub">امروز کلاسی ندارید.</p>'
+      : '<p class="sub">در این هفته کلاسی ندارید.</p>'
   );
 
   bindStatus(professorPage);
@@ -720,3 +720,4 @@ window.addEventListener('hashchange', () => {
 // ==============================
 
 route();
+
