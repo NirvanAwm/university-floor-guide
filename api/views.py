@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date,timedelta
 
 from django.contrib.auth import authenticate, get_user_model
 from django.db import transaction
@@ -11,9 +11,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from academics.models import Semester
+from academics.models import Course, Semester
 from buildings.models import Classroom, Floor, Section
 from schedules.models import ClassOccurrence, StatusHistory, WeeklySchedule
+from academics.models import Course, Semester
+
+from django.utils.dateparse import parse_date, parse_time
+
 
 User = get_user_model()
 
@@ -118,6 +122,32 @@ class ProfessorLoginView(APIView):
         return Response(result)
 
 
+class EducationLoginView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        username = str(request.data.get("username", "")).strip()
+        password = request.data.get("password", "")
+
+        user = User.objects.filter(
+            username=username,
+            role="education",
+            is_active=True,
+        ).first()
+
+        if not user or not authenticate(
+            request,
+            username=username,
+            password=password,
+        ):
+            return Response(
+                {"detail": "اطلاعات ورود صحیح نیست."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        return Response(token_response(user))
+
+
 class MeView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -127,6 +157,302 @@ class MeView(APIView):
         if user.role == "professor":
             data["faculty"] = user.faculty
         return Response(data)
+
+
+
+def education_schedule_data(item):
+    return {
+        "id": item.id,
+        "semesterId": item.semester_id,
+        "semesterTitle": item.semester.title,
+        "classroomId": item.classroom_id,
+        "classroom": item.classroom.code,
+        "section": item.classroom.section.code,
+        "floor": item.classroom.section.floor.number,
+        "courseId": item.course_id,
+        "courseCode": item.course.code,
+        "courseTitle": item.course.title,
+        "professorId": item.professor_id,
+        "professorName": (
+            item.professor.get_full_name() or item.professor.username
+        ),
+        "weekday": item.weekday,
+        "weekdayLabel": item.get_weekday_display(),
+        "weekType": item.week_type,
+        "weekTypeLabel": item.get_week_type_display(),
+        "startTime": item.start_time.strftime("%H:%M"),
+        "endTime": item.end_time.strftime("%H:%M"),
+        "validFrom": item.valid_from.isoformat() if item.valid_from else None,
+        "validUntil": item.valid_until.isoformat() if item.valid_until else None,
+    }
+
+
+def build_education_schedule(data, instance=None):
+    def value(key, field):
+        if key in data:
+            return data[key]
+        return getattr(instance, field, None) if instance else None
+
+    try:
+        semester_id = int(value("semesterId", "semester_id"))
+        classroom_id = int(value("classroomId", "classroom_id"))
+        course_id = int(value("courseId", "course_id"))
+        professor_id = int(value("professorId", "professor_id"))
+        weekday = int(value("weekday", "weekday"))
+    except (TypeError, ValueError):
+        return None, "شناسه‌ها و روز هفته باید معتبر باشند."
+
+    semester = Semester.objects.filter(pk=semester_id).first()
+    classroom = Classroom.objects.filter(pk=classroom_id).first()
+    course = Course.objects.filter(pk=course_id).first()
+    professor = User.objects.filter(
+        pk=professor_id, role="professor", is_active=True
+    ).first()
+
+    if not semester or not classroom or not course or not professor:
+        return None, "نیم‌سال، کلاس، درس یا استاد معتبر نیست."
+
+    if not 0 <= weekday <= 6:
+        return None, "روز هفته نامعتبر است."
+
+    week_type = value("weekType", "week_type")
+    if week_type not in ("all", "even", "odd"):
+        return None, "نوع هفته نامعتبر است."
+
+    start_time = parse_time(str(value("startTime", "start_time") or ""))
+    end_time = parse_time(str(value("endTime", "end_time") or ""))
+
+    if not start_time or not end_time or start_time >= end_time:
+        return None, "ساعت شروع و پایان معتبر نیست."
+
+    raw_from = value("validFrom", "valid_from")
+    raw_until = value("validUntil", "valid_until")
+
+    valid_from = parse_date(str(raw_from)) if raw_from else None
+    valid_until = parse_date(str(raw_until)) if raw_until else None
+
+    if raw_from and not valid_from:
+        return None, "تاریخ شروع معتبر نیست."
+    if raw_until and not valid_until:
+        return None, "تاریخ پایان معتبر نیست."
+    if valid_from and valid_until and valid_from > valid_until:
+        return None, "تاریخ شروع نمی‌تواند بعد از تاریخ پایان باشد."
+
+    conflicts = WeeklySchedule.objects.filter(
+        semester=semester,
+        weekday=weekday,
+    ).filter(
+        Q(classroom=classroom) | Q(professor=professor)
+    ).filter(
+        start_time__lt=end_time,
+        end_time__gt=start_time,
+    )
+
+    if week_type != "all":
+        conflicts = conflicts.filter(
+            Q(week_type="all") | Q(week_type=week_type)
+        )
+
+    conflicts = conflicts.filter(
+        Q(valid_from__isnull=True)
+        | Q(valid_from__lte=valid_until or date.max)
+    ).filter(
+        Q(valid_until__isnull=True)
+        | Q(valid_until__gte=valid_from or date.min)
+    )
+
+    if instance:
+        conflicts = conflicts.exclude(pk=instance.pk)
+
+    conflict = conflicts.select_related("classroom", "professor").first()
+
+    if conflict:
+        if conflict.classroom_id == classroom.id:
+            return None, (
+                f"این کلاس در این بازه زمانی برنامه دیگری دارد: "
+                f"{conflict.classroom.code}"
+            )
+        return None, (
+            "این استاد در این بازه زمانی برنامه دیگری دارد: "
+            f"{conflict.professor.get_full_name() or conflict.professor.username}"
+        )
+
+    schedule = instance or WeeklySchedule()
+    schedule.semester = semester
+    schedule.classroom = classroom
+    schedule.course = course
+    schedule.professor = professor
+    schedule.weekday = weekday
+    schedule.week_type = week_type
+    schedule.start_time = start_time
+    schedule.end_time = end_time
+    schedule.valid_from = valid_from
+    schedule.valid_until = valid_until
+    schedule.save()
+
+    return schedule, None
+
+
+class EducationScheduleListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        if request.user.role not in ("education", "admin"):
+            return Response({"detail": "دسترسی غیرمجاز."}, status=403)
+
+        schedules = WeeklySchedule.objects.select_related(
+            "semester", "classroom", "classroom__section",
+            "classroom__section__floor", "course", "professor",
+        ).all()
+
+        search = request.query_params.get("search", "").strip()
+        if search:
+            schedules = schedules.filter(
+                Q(classroom__code__icontains=search)
+                | Q(course__code__icontains=search)
+                | Q(course__title__icontains=search)
+                | Q(professor__first_name__icontains=search)
+                | Q(professor__last_name__icontains=search)
+                | Q(professor__username__icontains=search)
+            )
+
+        weekday = request.query_params.get("weekday")
+        if weekday not in (None, ""):
+            try:
+                weekday = int(weekday)
+                if not 0 <= weekday <= 6:
+                    raise ValueError
+            except ValueError:
+                return Response({"detail": "روز هفته نامعتبر است."}, status=400)
+            schedules = schedules.filter(weekday=weekday)
+
+        professor = request.query_params.get("professor")
+        if professor:
+            if not professor.isdigit():
+                return Response({"detail": "شناسه استاد نامعتبر است."}, status=400)
+            schedules = schedules.filter(professor_id=int(professor))
+
+        semester = request.query_params.get("semester")
+        if semester:
+            if not semester.isdigit():
+                return Response({"detail": "شناسه نیم‌سال نامعتبر است."}, status=400)
+            schedules = schedules.filter(semester_id=int(semester))
+
+        result = [education_schedule_data(item) for item in schedules]
+
+        return Response({
+            "count": len(result),
+            "schedules": result,
+        })
+
+    def post(self, request):
+        if request.user.role not in ("education", "admin"):
+            return Response({"detail": "دسترسی غیرمجاز."}, status=403)
+
+        schedule, error = build_education_schedule(request.data)
+
+        if error:
+            return Response({"detail": error}, status=400)
+
+        return Response(education_schedule_data(schedule), status=201)
+
+
+class EducationOptionsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        if request.user.role not in ("education", "admin"):
+            return Response({"detail": "دسترسی غیرمجاز."}, status=403)
+
+        semesters = Semester.objects.all()
+        classrooms = Classroom.objects.select_related(
+            "section", "section__floor"
+        ).order_by("code")
+        courses = Course.objects.all().order_by("title")
+        professors = User.objects.filter(
+            role="professor",
+            is_active=True
+        ).order_by("first_name", "last_name")
+
+        return Response({
+            "semesters": [
+                {"id": item.id, "title": item.title}
+                for item in semesters
+            ],
+            "classrooms": [
+                {
+                    "id": item.id,
+                    "code": item.code,
+                    "section": item.section.code,
+                    "floor": item.section.floor.number,
+                }
+                for item in classrooms
+            ],
+            "courses": [
+                {
+                    "id": item.id,
+                    "code": item.code,
+                    "title": item.title,
+                }
+                for item in courses
+            ],
+            "professors": [
+                {
+                    "id": item.id,
+                    "name": item.get_full_name() or item.username,
+                    "faculty": item.faculty,
+                }
+                for item in professors
+            ],
+        })
+
+
+class EducationScheduleDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get_schedule(self, request, schedule_id):
+        if request.user.role not in ("education", "admin"):
+            return None, Response({"detail": "دسترسی غیرمجاز."}, status=403)
+
+        schedule = WeeklySchedule.objects.select_related(
+            "semester", "classroom", "classroom__section",
+            "classroom__section__floor", "course", "professor",
+        ).filter(pk=schedule_id).first()
+
+        if not schedule:
+            return None, Response({"detail": "برنامه پیدا نشد."}, status=404)
+
+        return schedule, None
+
+    def get(self, request, schedule_id):
+        schedule, error = self.get_schedule(request, schedule_id)
+        if error:
+            return error
+        return Response(education_schedule_data(schedule))
+
+    def put(self, request, schedule_id):
+        schedule, error = self.get_schedule(request, schedule_id)
+        if error:
+            return error
+
+        updated, validation_error = build_education_schedule(
+            request.data, instance=schedule
+        )
+        if validation_error:
+            return Response({"detail": validation_error}, status=400)
+
+        return Response(education_schedule_data(updated))
+
+    def patch(self, request, schedule_id):
+        return self.put(request, schedule_id)
+
+    def delete(self, request, schedule_id):
+        schedule, error = self.get_schedule(request, schedule_id)
+        if error:
+            return error
+
+        schedule.delete()
+        return Response(status=204)
 
 
 class FloorView(APIView):

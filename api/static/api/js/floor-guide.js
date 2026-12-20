@@ -83,7 +83,8 @@ async function api(method, path, body, retry = true) {
   // درخواست‌های ورود نباید با Refresh Token تکرار شوند.
   const isLoginRequest =
     path === '/student/login' ||
-    path === '/professor/login';
+    path === '/professor/login' ||
+    path === '/education/login';
 
   if (response.status === 401 && retry && !isLoginRequest && TOKEN) {
     try {
@@ -377,7 +378,40 @@ async function home() {
 
       <button class="btn" id="pl">ورود به پنل استاد</button>
     </div>
-  `;
+
+    <div class="card c">
+      <div
+        class="big"
+        style="background:var(--soft2);color:var(--acc)"
+      >
+        🏫
+      </div>
+
+      <h2>ورود مسئول آموزش</h2>
+
+      <div style="text-align:right;font-weight:700;font-size:14px">
+        نام کاربری
+      </div>
+
+      <input id="eduuser" placeholder="نام کاربری">
+
+      <div style="text-align:right;font-weight:700;font-size:14px">
+        رمز عبور
+      </div>
+
+      <input id="edupw" type="password" placeholder="رمز عبور">
+
+      <div class="err" id="ede"></div>
+
+      <button class="btn" id="edl">ورود به پنل آموزش</button>
+    </div>
+    
+
+
+
+
+  `
+  ;
 
 
   // Student Login
@@ -416,6 +450,7 @@ async function home() {
   };
 
 
+  
   // Professor Login
 
   $('#pl').onclick = async () => {
@@ -442,15 +477,50 @@ async function home() {
       AUTO = false;
       location.hash = '#/prof';
 
-      if (location.hash === '#/prof') {
-        await professorPage();
-      }
+      await professorPage();
 
     } catch (e) {
       $('#pe').textContent = e.message;
     }
   };
+
+
+  // Education Login
+
+  $('#edl').onclick = async () => {
+    const username = $('#eduuser').value.trim();
+    const password = $('#edupw').value;
+
+    $('#ede').textContent = '';
+
+    try {
+      const result = await api(
+        'POST',
+        '/education/login',
+        {
+          username,
+          password
+        }
+      );
+
+      setToken(result.token);
+      setRefreshToken(result.refresh);
+
+      USER = result.user;
+
+      AUTO = false;
+      location.hash = '#/education';
+
+      await educationPage();
+
+    } catch (e) {
+      $('#ede').textContent = e.message;
+    }
+  };
+
 }
+
+    
 
 
 // ==============================
@@ -650,6 +720,540 @@ async function professorPage() {
 // Main Router
 // ==============================
 
+
+
+async function educationPage() {
+  if (!['education', 'admin'].includes(USER?.role)) {
+    USER = null;
+    location.hash = '#/';
+    return;
+  }
+
+  header('پنل مدیریت آموزش', '#/');
+
+  let options = null;
+  let schedules = [];
+  let editing = null;
+
+  const weekdays = [
+    'شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه',
+    'چهارشنبه', 'پنجشنبه', 'جمعه'
+  ];
+
+  const escapeHTML = value => String(value ?? '').replace(
+    /[&<>"']/g,
+    char => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    })[char]
+  );
+
+  const loadSchedules = async (filters = {}) => {
+  const params = new URLSearchParams();
+
+  if (filters.search) {
+    params.set('search', filters.search);
+  }
+
+  if (filters.weekday !== '') {
+    params.set('weekday', filters.weekday);
+  }
+
+  if (filters.professor) {
+    params.set('professor', filters.professor);
+  }
+
+  if (filters.semester) {
+    params.set('semester', filters.semester);
+  }
+
+  const query = params.toString();
+
+  const result = await api(
+    'GET',
+    '/education/schedules' + (query ? '?' + query : '')
+  );
+
+  schedules = result.schedules || [];
+};
+
+  const render = async () => {
+  const filters = {
+    search: $('#edu-search')?.value?.trim() || '',
+    weekday: $('#edu-weekday')?.value || '',
+    professor: $('#edu-professor-filter')?.value || '',
+    semester: $('#edu-semester-filter')?.value || ''
+  };
+
+  loading();
+
+  options = await api('GET', '/education/options');
+  await loadSchedules(filters);
+
+    app.innerHTML = `
+      <div class="card">
+        <h2>🏫 پنل مدیریت آموزش</h2>
+        <p class="sub">
+          خوش آمدید، ${escapeHTML(USER.name)}
+        </p>
+
+        <div style="
+          display:grid;
+          grid-template-columns:repeat(3,minmax(0,1fr));
+          gap:8px;
+          text-align:center;
+        ">
+          <div class="card">
+            <b>${fa(schedules.length)}</b>
+            <small style="display:block">برنامه نمایش‌داده‌شده</small>
+          </div>
+
+          <div class="card">
+            <b>${fa(options.professors.length)}</b>
+            <small style="display:block">استاد</small>
+          </div>
+
+          <div class="card">
+            <b>${fa(options.classrooms.length)}</b>
+            <small style="display:block">کلاس</small>
+          </div>
+        </div>
+
+        <p>
+          <a href="#/" id="logout" style="color:var(--b1)">
+            خروج از حساب
+          </a>
+        </p>
+      </div>
+
+      <div class="card">
+        <h2>جست‌وجو و فیلتر برنامه‌ها</h2>
+
+        <button class="btn" id="edu-add" style="margin:12px 0 16px">
+          ＋ افزودن برنامه جدید
+        </button>
+
+        <input
+          id="edu-search"
+          placeholder="نام درس، استاد یا کد کلاس"
+          value="${escapeHTML(filters.search)}"
+        >
+
+        <select id="edu-weekday">
+          <option value="" selected>همه روزها</option>
+          ${weekdays.map((day, i) => `
+            <option value="${i}" ${filters.weekday === String(i) ? 'selected' : ''}>
+              ${day}
+            </option>
+          `).join('')}
+        </select>
+
+        <select id="edu-professor-filter">
+          <option value="">همه استادها</option>
+          ${options.professors.map(p => `
+            <option value="${p.id}" ${filters.professor === String(p.id) ? 'selected' : ''}>
+              ${escapeHTML(p.name)}
+            </option>
+          `).join('')}
+        </select>
+
+        <select id="edu-semester-filter">
+          <option value="">همه نیم‌سال‌ها</option>
+          ${options.semesters.map(s => `
+            <option value="${s.id}" ${filters.semester === String(s.id) ? 'selected' : ''}>
+              ${escapeHTML(s.title)}
+            </option>
+          `).join('')}
+        </select>
+
+        <button class="btn" id="edu-filter">
+          اعمال فیلتر
+        </button>
+
+        <button class="btn l" id="edu-reset">
+          پاک کردن فیلترها
+        </button>
+      </div>
+
+      <div id="edu-form-container"></div>
+
+      <h2>فهرست برنامه‌های کلاسی</h2>
+
+      <p class="sub">
+        تعداد نتایج: ${fa(schedules.length)}
+      </p>
+
+      <div id="edu-list">
+        ${schedules.length ? schedules.map(s => `
+          <div class="card">
+            <div class="row" style="justify-content:space-between">
+              <h3>${escapeHTML(s.classroom)}</h3>
+              <span class="pill">${escapeHTML(s.weekdayLabel)}</span>
+            </div>
+
+            <b>${escapeHTML(s.courseTitle)}</b>
+
+            <p class="sub">
+              کد درس: ${escapeHTML(s.courseCode)}
+            </p>
+
+            <p>
+              استاد: ${escapeHTML(s.professorName)}
+            </p>
+
+            <p>
+              ساعت:
+              ${fa(s.startTime)} تا ${fa(s.endTime)}
+            </p>
+
+            <p class="sub">
+              ${escapeHTML(s.weekTypeLabel)}
+              ·
+              ${escapeHTML(s.semesterTitle)}
+            </p>
+
+            <div class="acts">
+              <button
+                class="y"
+                data-edit="${s.id}"
+              >
+                ویرایش
+              </button>
+
+              <button
+                class="n"
+                data-delete="${s.id}"
+              >
+                حذف
+              </button>
+            </div>
+          </div>
+        `).join('') : `
+          <div class="card c">
+            برنامه‌ای پیدا نشد.
+          </div>
+        `}
+      </div>
+    `;
+
+    $('#logout').onclick = e => {
+      e.preventDefault();
+      logout();
+    };
+
+    $('#edu-add').onclick = () => {
+      editing = null;
+      showForm();
+
+      setTimeout(() => {
+        $('#edu-form-container')?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'start'
+        });
+      }, 100);
+    };
+    $('#edu-filter').onclick = render;
+    
+    $('#edu-reset').onclick = () => {
+      $('#edu-search').value = '';
+      $('#edu-weekday').value = '';
+      $('#edu-professor-filter').value = '';
+      $('#edu-semester-filter').value = '';
+      render();
+    };
+
+    $('#edu-search').onkeydown = e => {
+      if (e.key === 'Enter') render();
+    };
+
+    app.querySelectorAll('[data-edit]').forEach(button => {
+  button.addEventListener('click', () => {
+    const id = Number(button.dataset.edit);
+
+    editing = schedules.find(s => Number(s.id) === id);
+
+    if (!editing) {
+      console.error('Schedule not found:', id, schedules);
+      alert('اطلاعات این برنامه پیدا نشد.');
+      return;
+    }
+
+    console.log('Editing schedule:', editing);
+    showForm();
+
+    document.querySelector('#edu-form-container')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+});
+
+    app.querySelectorAll('[data-delete]').forEach(button => {
+      button.onclick = async () => {
+        const id = Number(button.dataset.delete);
+
+        if (!confirm(
+          'از حذف این برنامه مطمئن هستید؟\n' +
+          'سوابق وقوع کلاس وابسته به آن نیز حذف خواهد شد.'
+        )) return;
+
+        try {
+          await api('DELETE', `/education/schedules/${id}`);
+          alert('برنامه با موفقیت حذف شد.');
+          editing = null;
+          await render();
+        } catch (e) {
+          alert(e.message);
+        }
+      };
+    });
+  };
+
+  const showForm = () => {
+    const item = editing;
+
+    const getTimeParts = (value, fallback) => {
+  const time = (value || fallback).slice(0, 5);
+  const [hour, minute] = time.split(':');
+
+  return { hour, minute };
+};
+
+const hourOptions = selected => {
+  return Array.from({ length: 15 }, (_, i) => {
+    const value = String(i + 8).padStart(2, '0');
+
+    return `
+      <option value="${value}" ${selected === value ? 'selected' : ''}>
+        ${value}
+      </option>
+    `;
+  }).join('');
+};
+
+const minuteOptions = selected => {
+  return [0, 15, 30, 45].map(i => {
+    const value = String(i).padStart(2, '0');
+
+    return `
+      <option value="${value}" ${selected === value ? 'selected' : ''}>
+        ${value}
+      </option>
+    `;
+  }).join('');
+};
+
+const start = getTimeParts(item?.startTime, '08:00');
+const end = getTimeParts(item?.endTime, '10:00');
+
+    $('#edu-form-container').innerHTML = `
+      <div class="card">
+        <h2>
+          ${item ? 'ویرایش برنامه' : 'ثبت برنامه جدید'}
+        </h2>
+
+        <form id="edu-schedule-form">
+
+          <label>نیم‌سال</label>
+          <select name="semesterId" required>
+            ${options.semesters.map(s => `
+              <option value="${s.id}"
+                ${item?.semesterId === s.id ? 'selected' : ''}>
+                ${escapeHTML(s.title)}
+              </option>
+            `).join('')}
+          </select>
+
+          <label>کلاس</label>
+          <select name="classroomId" required>
+            ${options.classrooms.map(c => `
+              <option value="${c.id}"
+                ${item?.classroomId === c.id ? 'selected' : ''}>
+                ${escapeHTML(c.code)}
+                · بخش ${escapeHTML(c.section)}
+                · طبقه ${fa(c.floor)}
+              </option>
+            `).join('')}
+          </select>
+
+          <label>درس</label>
+          <select name="courseId" required>
+            ${options.courses.map(c => `
+              <option value="${c.id}"
+                ${item?.courseId === c.id ? 'selected' : ''}>
+                ${escapeHTML(c.title)}
+                (${escapeHTML(c.code)})
+              </option>
+            `).join('')}
+          </select>
+
+          <label>استاد</label>
+          <select name="professorId" required>
+            ${options.professors.map(p => `
+              <option value="${p.id}"
+                ${item?.professorId === p.id ? 'selected' : ''}>
+                ${escapeHTML(p.name)}
+              </option>
+            `).join('')}
+          </select>
+
+          <label>روز هفته</label>
+          <select name="weekday" required>
+            ${weekdays.map((day, i) => `
+              <option value="${i}"
+                ${item?.weekday === i ? 'selected' : ''}>
+                ${day}
+              </option>
+            `).join('')}
+          </select>
+
+          <label>نوع هفته</label>
+          <select name="weekType" required>
+            <option value="all"
+              ${!item || item.weekType === 'all' ? 'selected' : ''}>
+              تمام هفته‌ها
+            </option>
+            <option value="even"
+              ${item?.weekType === 'even' ? 'selected' : ''}>
+              هفته زوج
+            </option>
+            <option value="odd"
+              ${item?.weekType === 'odd' ? 'selected' : ''}>
+              هفته فرد
+            </option>
+          </select>
+
+          
+        <label>ساعت شروع کلاس</label>
+          <div class="time-picker">
+            <div class="time-field">
+              <span>ساعت</span>
+              <select name="startHour" required>
+                ${hourOptions(start.hour)}
+              </select>
+            </div>
+
+            <span class="time-separator">:</span>
+
+            <div class="time-field">
+              <span>دقیقه</span>
+              <select name="startMinute" required>
+                ${minuteOptions(start.minute)}
+              </select>
+            </div>
+          </div>
+
+          <label>ساعت پایان کلاس</label>
+          <div class="time-picker">
+            <div class="time-field">
+              <span>ساعت</span>
+              <select name="endHour" required>
+                ${hourOptions(end.hour)}
+              </select>
+            </div>
+
+            <span class="time-separator">:</span>
+
+            <div class="time-field">
+              <span>دقیقه</span>
+              <select name="endMinute" required>
+                ${minuteOptions(end.minute)}
+              </select>
+            </div>
+          </div>
+
+          <label>تاریخ شروع (اختیاری)</label>
+          <input
+            type="date"
+            name="validFrom"
+            value="${item?.validFrom || ''}"
+          >
+
+          <label>تاریخ پایان (اختیاری)</label>
+          <input
+            type="date"
+            name="validUntil"
+            value="${item?.validUntil || ''}"
+          >
+
+          <div class="err" id="edu-form-error"></div>
+
+          <button class="btn" type="submit">
+            ${item ? 'ذخیره تغییرات' : 'ثبت برنامه'}
+          </button>
+
+          <button
+            class="btn l"
+            type="button"
+            id="edu-cancel"
+          >
+            انصراف
+          </button>
+        </form>
+      </div>
+    `;
+
+    $('#edu-cancel').onclick = () => {
+      $('#edu-form-container').innerHTML = '';
+      editing = null;
+    };
+
+    $('#edu-schedule-form').onsubmit = async e => {
+      e.preventDefault();
+
+      const form = e.currentTarget;
+      const values = Object.fromEntries(new FormData(form));
+
+      const payload = {
+        semesterId: Number(values.semesterId),
+        classroomId: Number(values.classroomId),
+        courseId: Number(values.courseId),
+        professorId: Number(values.professorId),
+        weekday: Number(values.weekday),
+        weekType: values.weekType,
+        startTime: `${values.startHour}:${values.startMinute}`,
+        endTime: `${values.endHour}:${values.endMinute}`,
+        validFrom: values.validFrom || null,
+        validUntil: values.validUntil || null
+      };
+
+      const submit = form.querySelector('[type="submit"]');
+      const error = $('#edu-form-error');
+
+      submit.disabled = true;
+      error.textContent = '';
+
+      try {
+        await api(
+          item ? 'PUT' : 'POST',
+          item
+            ? `/education/schedules/${item.id}`
+            : '/education/schedules',
+          payload
+        );
+
+        alert(item ? 'برنامه ویرایش شد.' : 'برنامه ثبت شد.');
+
+        editing = null;
+        await render();
+
+      } catch (e) {
+        error.textContent = e.message;
+        submit.disabled = false;
+      }
+    };
+  };
+
+  try {
+    await render();
+  } catch (e) {
+    errorBox(e);
+  }
+}
+
+
+
 async function route() {
   try {
     // بررسی نشست قبلی فقط یک بار انجام می‌شود.
@@ -660,8 +1264,14 @@ async function route() {
         try {
           USER = await api('GET', '/me');
 
-          const target =
-            USER.role === 'professor' ? '#/prof' : '#/floor';
+          const targets = {
+              professor: '#/prof',
+              education: '#/education',
+              student: '#/floor',
+              admin: '#/education'
+          };
+
+          const target = targets[USER.role] || '#/';
 
           // فقط در صورت تفاوت آدرس، مسیر را تغییر بده.
           if (location.hash !== target) {
@@ -707,6 +1317,10 @@ async function route() {
 
     if (parts[0] === 'prof') {
       return await professorPage();
+    }
+
+    if (parts[0] === 'education') {
+      return await educationPage();
     }
 
     return home();
