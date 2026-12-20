@@ -624,12 +624,23 @@ async function professorPage() {
       </p>
     </div>
 
+    <p class="sub">
+    <a href="#/" id="logout" style="color:var(--b1)">
+      خروج از حساب
+    </a>
+    </p>
+
     <h2>برنامه هفتگی</h2>
   ` + (
     slots.length
       ? slots.map(s => slotCard(s, true, true)).join('')
       : '<p class="sub">در این هفته کلاسی ندارید.</p>'
   );
+
+  $('#logout').onclick = e => {
+  e.preventDefault();
+  logout();
+  };
 
   bindStatus(professorPage);
 }
