@@ -10,6 +10,28 @@ const app = $('#app');
 
 const fa = s => String(s ?? '').replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]);
 
+function toJalaliDate(isoDate) {
+  if (!isoDate) return '';
+
+  const date = new Date(`${isoDate}T12:00:00Z`);
+
+  const parts = new Intl.DateTimeFormat(
+    'en-US-u-ca-persian-nu-latn',
+    {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      timeZone: 'UTC'
+    }
+  ).formatToParts(date);
+
+  const values = Object.fromEntries(
+    parts.map(part => [part.type, part.value])
+  );
+
+  return `${values.year}/${values.month}/${values.day}`;
+}
+
 const LABEL = {
   pending: 'تعیین نشده',
   confirmed: 'برگزار می‌شود',
@@ -18,7 +40,7 @@ const LABEL = {
 
 let TOKEN = localStorage.getItem(TOKEN_KEY) || '';
 let USER = null;
-let DAY = (new Date().getDay() + 1) % 7;
+let DAY = null;
 let AUTO = true;
 let refreshing = null;
 
@@ -249,7 +271,7 @@ function slotCard(s, editable = false, showClass = false) {
       <div class="top">
         <span>
           📅 ${s.weekdayLabel || 'روز نامشخص'}
-          ${s.date ? ' · ' + fa(s.date) : ''}
+          ${s.date ? ' · ' + fa(toJalaliDate(s.date)) : ''}
         </span>
       </div>
 
@@ -284,10 +306,13 @@ function slotCard(s, editable = false, showClass = false) {
   `;
 }
 
+
 function bindStatus(reload) {
   app.querySelectorAll('.acts button').forEach(button => {
     button.onclick = async () => {
       button.disabled = true;
+
+      const scrollPosition = window.scrollY;
 
       try {
         await api(
@@ -298,6 +323,11 @@ function bindStatus(reload) {
 
         await reload();
 
+        window.scrollTo({
+          top: scrollPosition,
+          behavior: 'instant'
+        });
+
       } catch (e) {
         alert(e.message);
         button.disabled = false;
@@ -305,6 +335,7 @@ function bindStatus(reload) {
     };
   });
 }
+
 
 
 // ==============================
@@ -635,12 +666,14 @@ async function classPage(code) {
 
   loading();
 
+  const dayQuery = DAY === null ? '' : `?day=${DAY}`;
+
   const data = await api(
     'GET',
-    `/classes/${encodeURIComponent(code)}/schedule?day=${DAY}`
+    `/classes/${encodeURIComponent(code)}/schedule${dayQuery}`
   );
 
-  if (!Number.isInteger(DAY)) {
+  if (DAY === null) {
     DAY = data.today;
   }
 
@@ -651,7 +684,7 @@ async function classPage(code) {
       ${data.days.map((d, i) => `
         <button class="tab ${i === DAY ? 'on' : ''}" data-day="${i}">
           ${d.label}
-          <small>${fa(d.date.slice(5))}</small>
+          <small>${fa(toJalaliDate(d.date))}</small>
         </button>
       `).join('')}
     </div>
@@ -1164,19 +1197,36 @@ const end = getTimeParts(item?.endTime, '10:00');
           </div>
 
           <label>تاریخ شروع (اختیاری)</label>
-          <input
-            type="date"
-            name="validFrom"
-            value="${item?.validFrom || ''}"
-          >
+            <input
+              type="text"
+              data-jdp
+              data-jdp-target-value-input="#valid-from-gregorian"
+              data-jdp-target-value-type="gregorian"
+              placeholder="انتخاب تاریخ شمسی"
+              value="${item?.validFrom ? toJalaliDate(item.validFrom) : ''}"
+            >
+            <input
+              type="hidden"
+              id="valid-from-gregorian"
+              name="validFrom"
+              value="${item?.validFrom || ''}"
+            >
 
-          <label>تاریخ پایان (اختیاری)</label>
-          <input
-            type="date"
-            name="validUntil"
-            value="${item?.validUntil || ''}"
-          >
-
+            <label>تاریخ پایان (اختیاری)</label>
+            <input
+              type="text"
+              data-jdp
+              data-jdp-target-value-input="#valid-until-gregorian"
+              data-jdp-target-value-type="gregorian"
+              placeholder="انتخاب تاریخ شمسی"
+              value="${item?.validUntil ? toJalaliDate(item.validUntil) : ''}"
+            >
+            <input
+              type="hidden"
+              id="valid-until-gregorian"
+              name="validUntil"
+              value="${item?.validUntil || ''}"
+            >
           <div class="err" id="edu-form-error"></div>
 
           <button class="btn" type="submit">
@@ -1193,6 +1243,12 @@ const end = getTimeParts(item?.endTime, '10:00');
         </form>
       </div>
     `;
+
+    jalaliDatepicker.startWatch({
+      targetValueInput: 'attr',
+      targetValueType: 'attr',
+      persianDigits: true
+    });
 
     $('#edu-cancel').onclick = () => {
       $('#edu-form-container').innerHTML = '';
